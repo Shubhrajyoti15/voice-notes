@@ -1,10 +1,10 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Voice Notes</title>
-<meta name="claude:search" content="A phone-friendly voice note taker. Speak a note, add more speech later, search, share or delete it, and back up to a private GitHub repository.">
+<meta name="claude:search" content="A phone-friendly voice note taker. Speak a note, add more speech later, search, share or delete it.">
 <style>
 :root{--bg:#f7f7f9;--card:#fff;--ink:#17181c;--mute:#6c6f7a;--rec:#e0245e;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1014;--card:#1c1d23;--ink:#f1f1f5;--mute:#9b9eab;color-scheme:dark}}
@@ -26,18 +26,13 @@ footer{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(20px + env(
 #mic:active{transform:scale(.94)}#mic:disabled{opacity:.5}
 #mic.on{background:linear-gradient(145deg,#ff5a5f,#c81e2c);box-shadow:0 0 0 6px var(--card),0 0 0 9px #c81e2c73;animation:blink 1s ease-in-out infinite}
 header{display:flex;justify-content:space-between;align-items:center}header button{background:var(--card);margin:0}
-#repo,#tok{width:100%;font:inherit;color:inherit;background:var(--bg);border:0;border-radius:12px;padding:10px 14px;margin-bottom:8px}
+#dl{background:none;color:var(--mute);font-size:.8rem;padding:6px 10px;margin:0;text-decoration:underline}
 #q{width:100%;font:inherit;color:inherit;background:var(--card);border:0;border-radius:99px;padding:12px 18px}
 @keyframes blink{50%{opacity:.4;box-shadow:0 0 0 18px transparent}}
 @media(prefers-reduced-motion:reduce){#mic.on{animation:none;outline:4px solid var(--ink)}}
 </style>
 <body>
-<main><header><h1>Voice Notes</h1><button id="full">⛶ Full screen</button></header><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"><details id="gh" hidden><summary>GitHub backup</summary>
-<p><small>Use a private repository and a token limited to it (Contents: Read and write). The token stays in this browser.</small></p>
-<input id="repo" placeholder="username/my-voice-notes" aria-label="Repository" autocapitalize="off" autocomplete="off">
-<input id="tok" type="password" placeholder="Fine-grained token" aria-label="Token" autocomplete="off">
-<button id="backup">Backup</button><button id="restore">Restore</button><button id="forget">Forget token</button>
-<p id="ghmsg" role="status"></p></details><div id="list"></div></main>
+<main><header><h1>Voice Notes</h1><button id="full">⛶ Full screen</button></header><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"><div id="list"></div><p style="text-align:right;margin-top:40px"><button id="dl">⬇ Download all</button></p></main>
 <footer><div id="msg" role="status">Loading…</div><button id="mic" aria-label="Record" disabled></button></footer>
 <script>
 const $=id=>document.getElementById(id),mic=$('mic'),say=t=>{const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight};
@@ -54,7 +49,7 @@ function render(){
   if(n.summary)el('p',n.summary,d);
   if(n.actions?.length){const u=el('ul','',d);n.actions.forEach(x=>el('li',x,u))}
   el('p',n.text,d).className='full';
-  const edit=el('button','Edit (add voice)',d);
+  const edit=el('button','Edit',d);
   edit.onclick=()=>{if(recording||mic.disabled)return;target=n.id;store.set('target',target);mic.click()};
   const share=el('button','Share',d),del=el('button','Delete',d);
   share.onclick=async()=>{const t=[n.title,n.summary,...(n.actions||[]).map(x=>'- '+x),n.text].filter(Boolean).join('\n');
@@ -68,7 +63,7 @@ async function put(n){
  notes=next;render();
 }
 async function remove(id){
- try{if(db)await db.doc(path+'/'+id).delete();notes=notes.filter(n=>n.id!==id);if(!db)store.set('notes',JSON.stringify(notes));render()}
+ try{if(db)await db.doc(path+'/'+id).delete();notes=notes.filter(n=>n.id!==id);if(!db){store.set('notes',JSON.stringify(notes));}render()}
  catch(e){say('Couldn’t delete. Try again.')}
 }
 function hear(t){heard=(heard+' '+t.trim()).trim();store.set('draft',heard);say(heard)}
@@ -116,42 +111,19 @@ function dictate(d){
   stopping=true;d.stop().catch(()=>{}).then(()=>{stopping=false;show(false);finish()});
  };
 }
-const FILE='/contents/notes.json';
-const ghSay=t=>$('ghmsg').textContent=t;
-async function api(path,opt={},raw){
- const r=await fetch('https://api.github.com/repos/'+$('repo').value.trim()+path,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+$('tok').value.trim(),Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json'}});
- if(r.status===404&&path===FILE&&!opt.method)return null;
- if(!r.ok)throw Error(r.status===401?'Token is wrong or expired.':r.status===403?'Token lacks permission, or too many requests.':r.status===404?'Repository not found for this token.':r.status===409||r.status===422?'GitHub copy changed or repository is empty. Add a README, then retry.':'GitHub error '+r.status+'.');
- return r.json();
+function asText(){
+ return [...notes].sort((a,b)=>a.at-b.at).map(n=>{
+  const made=Number(n.id.slice(1))||n.at,when=t=>new Date(t).toLocaleString();
+  return [n.title,'Created: '+when(made),n.at-made>60000?'Last added: '+when(n.at):'',n.summary?'Summary: '+n.summary:'',...(n.actions||[]).map(x=>'- '+x),'',n.text].filter((x,i,a)=>x||i===a.length-2).join('\r\n');
+ }).join('\r\n\r\n----------\r\n\r\n');
 }
-const valid=a=>Array.isArray(a)&&a.every(n=>n&&typeof n.id==='string'&&typeof n.text==='string'&&typeof n.title==='string'&&Number.isFinite(n.at)&&(n.actions==null||Array.isArray(n.actions)));
-function merge(local,remote){const m=new Map(local.map(n=>[n.id,n]));for(const n of remote){const o=m.get(n.id);if(!o||n.at>o.at)m.set(n.id,n)}return[...m.values()]}
-function b64(t){let out='';for(const b of new TextEncoder().encode(t))out+=String.fromCharCode(b);return btoa(out)}
-async function remoteNotes(){const a=await api(FILE,{},true);if(a&&!valid(a))throw Error('notes.json is not a notes backup.');return a||[]}
-async function ghRun(job){
- if(!/^[\w-]+\/(?!\.+$)[\w.-]+$/.test($('repo').value.trim())||!$('tok').value.trim()){ghSay('Enter username/repository and token.');return}
- store.set('repo',$('repo').value.trim());store.set('token',$('tok').value.trim());
- $('backup').disabled=$('restore').disabled=true;ghSay('Connecting…');
- try{if(!(await api('')).private)throw Error('That repository is public. Use a private one.');await job()}
- catch(e){ghSay(e instanceof TypeError?'No connection. Your notes are still on this phone.':e.message)}
- $('backup').disabled=$('restore').disabled=false;
-}
-let sure=false;
-$('backup').onclick=()=>ghRun(async()=>{
- if(!notes.length){ghSay('No notes to back up.');return}
- const meta=await api(FILE),old=meta?await remoteNotes():[];
- const extra=old.filter(o=>!notes.some(n=>n.id===o.id)).length;
- if(extra&&!sure){sure=true;ghSay('GitHub has '+extra+' note(s) not on this phone. Tap Restore to keep them, or Backup again to remove them.');return}
- await api(FILE,{method:'PUT',body:JSON.stringify({message:'Backup notes',content:b64(JSON.stringify(notes,null,1)),...(meta&&{sha:meta.sha})})});
- sure=false;ghSay('Backed up '+notes.length+' note(s).');
-});
-$('restore').onclick=()=>ghRun(async()=>{
- const next=merge(notes,await remoteNotes());
- if(!store.set('notes',JSON.stringify(next)))throw Error('This browser couldn’t save.');
- notes=next;sure=false;render();ghSay('Restored. '+notes.length+' note(s) on this phone.');
-});
-$('forget').onclick=()=>{try{localStorage.removeItem('token')}catch(e){}$('tok').value='';ghSay('Token removed from this browser.')};
-if(!window.claude){$('gh').hidden=false;$('repo').value=store.get('repo')||'';$('tok').value=store.get('token')||''}
+$('dl').onclick=()=>{
+ if(!notes.length){say('No notes to download yet.');return}
+ const a=document.createElement('a'),url=URL.createObjectURL(new Blob(['\ufeff'+asText()],{type:'text/plain;charset=utf-8'}));
+ a.href=url;a.download='voice-notes-'+new Date().toLocaleDateString('en-CA')+'.txt';
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+ say('Downloading '+notes.length+' note(s). Check your Downloads folder.');
+};
 $('q').oninput=render;
 $('full').hidden=!(document.fullscreenEnabled&&document.documentElement.requestFullscreen);
 let wantFull=false;
@@ -161,6 +133,7 @@ document.addEventListener('click',e=>{if(wantFull&&!document.fullscreenElement&&
 new ResizeObserver(()=>document.querySelector('main').style.paddingBottom=document.querySelector('footer').offsetHeight+16+'px').observe(document.querySelector('footer'));
 document.addEventListener('fullscreenchange',()=>$('full').textContent=document.fullscreenElement?'Exit full screen':'⛶ Full screen');
 async function init(){
+ try{['token','repo','auto','gone'].forEach(k=>localStorage.removeItem(k))}catch(e){}
  const use=async n=>window.claude?claude.use(n):null;
  const d=await use('db'),u=await use('user'),id=u&&await u.id();
  if(d&&id){db=d;path='data/users/'+id;db.collection(path).onSnapshot(s=>{notes=s.docs.map(x=>x.data());render()},()=>say('Couldn’t load your notes. Reopen the app.'))}
