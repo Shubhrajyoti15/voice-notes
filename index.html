@@ -1,0 +1,175 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voice Notes</title>
+<meta name="claude:search" content="A phone-friendly voice note taker. Speak a note, add more speech later, search, share or delete it, and back up to a private GitHub repository.">
+<style>
+:root{--bg:#f7f7f9;--card:#fff;--ink:#17181c;--mute:#6c6f7a;--rec:#e0245e;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1014;--card:#1c1d23;--ink:#f1f1f5;--mute:#9b9eab;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1014;--card:#1c1d23;--ink:#f1f1f5;--mute:#9b9eab;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{min-height:100%;background:var(--bg)}:fullscreen{overflow:auto}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 190px}
+h1{font-size:1.6rem;margin:4px 0 12px}
+details{background:var(--card);border-radius:16px;padding:14px 16px;margin:10px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:700}small,#msg,.full{color:var(--mute)}
+button{font:inherit;cursor:pointer;border:0;border-radius:99px;background:var(--bg);color:var(--ink);padding:10px 16px;margin-right:8px}
+footer{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(20px + env(safe-area-inset-bottom,0px));text-align:center;background:var(--bg)}
+#msg{max-height:18vh;overflow-y:auto;margin-bottom:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rec #msg{max-height:45vh;text-align:left;background:var(--card);color:var(--ink);border-radius:16px;padding:12px 14px}
+.full{white-space:pre-wrap}details button{margin-top:6px}
+#mic{width:92px;height:92px;margin:0;padding:0;border-radius:50%;position:relative;color:#fff;font-weight:700;font-size:1.2rem;background:linear-gradient(145deg,#2fbf71,#13874a);box-shadow:0 0 0 6px var(--card),0 0 0 9px #13874a73,0 12px 28px #13874a80}
+#mic:not(.on)::after{content:'';position:absolute;inset:26px;background:#fff;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zm7-4h-2a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-4.1a7 7 0 0 0 6-6.9z'/%3E%3C/svg%3E")}
+#mic:active{transform:scale(.94)}#mic:disabled{opacity:.5}
+#mic.on{background:linear-gradient(145deg,#ff5a5f,#c81e2c);box-shadow:0 0 0 6px var(--card),0 0 0 9px #c81e2c73;animation:blink 1s ease-in-out infinite}
+header{display:flex;justify-content:space-between;align-items:center}header button{background:var(--card);margin:0}
+#repo,#tok{width:100%;font:inherit;color:inherit;background:var(--bg);border:0;border-radius:12px;padding:10px 14px;margin-bottom:8px}
+#q{width:100%;font:inherit;color:inherit;background:var(--card);border:0;border-radius:99px;padding:12px 18px}
+@keyframes blink{50%{opacity:.4;box-shadow:0 0 0 18px transparent}}
+@media(prefers-reduced-motion:reduce){#mic.on{animation:none;outline:4px solid var(--ink)}}
+</style>
+<body>
+<main><header><h1>Voice Notes</h1><button id="full">⛶ Full screen</button></header><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"><details id="gh" hidden><summary>GitHub backup</summary>
+<p><small>Use a private repository and a token limited to it (Contents: Read and write). The token stays in this browser.</small></p>
+<input id="repo" placeholder="username/my-voice-notes" aria-label="Repository" autocapitalize="off" autocomplete="off">
+<input id="tok" type="password" placeholder="Fine-grained token" aria-label="Token" autocomplete="off">
+<button id="backup">Backup</button><button id="restore">Restore</button><button id="forget">Forget token</button>
+<p id="ghmsg" role="status"></p></details><div id="list"></div></main>
+<footer><div id="msg" role="status">Loading…</div><button id="mic" aria-label="Record" disabled></button></footer>
+<script>
+const $=id=>document.getElementById(id),mic=$('mic'),say=t=>{const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight};
+let notes=[],db=null,path='',heard='',lock=null,timer=0,target='',recording=false;
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function render(){
+ const L=$('list'),opened=new Set([...L.querySelectorAll('details[open]')].map(d=>d.dataset.id));L.textContent='';
+ const q=$('q').value.trim().toLowerCase(),shown=notes.filter(n=>[n.title,n.summary,n.text,...(n.actions||[])].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.at-a.at);
+ if(!shown.length)el('p',q?'No notes match your search.':'No notes yet. Tap the mic and speak.',L);
+ for(const n of shown){
+  const d=el('details','',L);d.dataset.id=n.id;d.open=opened.has(n.id);
+  const h=el('summary',n.title,d);el('br','',h);el('small',new Date(n.at).toLocaleString(),h);
+  if(n.summary)el('p',n.summary,d);
+  if(n.actions?.length){const u=el('ul','',d);n.actions.forEach(x=>el('li',x,u))}
+  el('p',n.text,d).className='full';
+  const edit=el('button','Edit (add voice)',d);
+  edit.onclick=()=>{if(recording||mic.disabled)return;target=n.id;store.set('target',target);mic.click()};
+  const share=el('button','Share',d),del=el('button','Delete',d);
+  share.onclick=async()=>{const t=[n.title,n.summary,...(n.actions||[]).map(x=>'- '+x),n.text].filter(Boolean).join('\n');
+   try{await navigator.share({text:t})}catch(e){if(e.name!=='AbortError')navigator.clipboard.writeText(t).then(()=>say('Copied.'),()=>say('Couldn’t share here.'))}};
+  del.onclick=()=>del.dataset.sure?remove(n.id):(del.dataset.sure=1,del.textContent='Tap again to delete');
+ }
+}
+async function put(n){
+ const next=[n,...notes.filter(x=>x.id!==n.id)];
+ if(db)await db.doc(path+'/'+n.id).set(n);else if(!store.set('notes',JSON.stringify(next)))throw 0;
+ notes=next;render();
+}
+async function remove(id){
+ try{if(db)await db.doc(path+'/'+id).delete();notes=notes.filter(n=>n.id!==id);if(!db)store.set('notes',JSON.stringify(notes));render()}
+ catch(e){say('Couldn’t delete. Try again.')}
+}
+function hear(t){heard=(heard+' '+t.trim()).trim();store.set('draft',heard);say(heard)}
+async function finish(){
+ const text=heard.trim(),old=notes.find(x=>x.id===target);
+ if(!text){target='';store.set('target','');return}
+ heard='';
+ const n=old?{...old,text:old.text+'\n'+text,at:Date.now()}:{id:'n'+Date.now(),at:Date.now(),text,title:text.slice(0,50),summary:'',actions:[]};
+ say('Saving…');
+ try{await put(n);store.set('draft',heard);target='';store.set('target','');say(old?'Added to your note.':'Saved.')}
+ catch(e){heard=(text+' '+heard).trim();store.set('draft',heard);say('Couldn’t save. Record again to retry.\n'+heard)}
+}
+async function show(on){
+ recording=on;document.body.classList.toggle('rec',on);mic.classList.toggle('on',on);mic.setAttribute('aria-label',on?'Stop recording':'Record');
+ if(on&&!timer){const from=Date.now();mic.textContent='0:00';timer=setInterval(()=>{const s=Math.floor((Date.now()-from)/1000);if(s>=600){clearInterval(timer);mic.click();return}mic.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},500)}
+ if(!on){clearInterval(timer);timer=0;mic.textContent=''}
+ if(on){say(heard||'Listening…');
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+  if(!mic.classList.contains('on'))lock?.release().catch(()=>{});
+ }else lock?.release().catch(()=>{});
+}
+const blocked=why=>say('Recording doesn’t work here'+(why?' ('+why+')':'')+'. Open this app’s link in Safari or Chrome and allow the microphone.');
+function browserMic(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){blocked();return}
+ let rec=null,want=false,failed='';
+ function start(){
+  rec=new SR();rec.lang=navigator.language;rec.continuous=true;rec.interimResults=true;
+  rec.onresult=e=>{let live='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)hear(r[0].transcript);else live+=r[0].transcript}if(live)say(heard+' '+live)};
+  rec.onerror=e=>{if(e.error!=='no-speech'){failed=e.error;want=false}};
+  rec.onend=()=>{if(want&&!document.hidden){try{start();return}catch(e){failed=e.name}}want=false;rec=null;show(false);if(heard)finish();else failed?blocked(failed):say('Nothing was heard.')};
+  rec.start();
+ }
+ mic.disabled=false;
+ mic.onclick=()=>{if(rec){want=false;rec.stop();return}want=true;failed='';try{start();show(true)}catch(e){rec=null;blocked(e.name)}};
+}
+function dictate(d){
+ let on=false,stopping=false;
+ d.onPartial(({text})=>say(heard+' '+text));
+ d.onFinal(({text})=>hear(text));
+ d.onState(({state})=>{on=state==='listening';show(on);if(!on&&!stopping)setTimeout(finish,800)});
+ mic.disabled=false;
+ mic.onclick=()=>{
+  if(!on){d.start().catch(e=>blocked(e.code||e.message));return}
+  stopping=true;d.stop().catch(()=>{}).then(()=>{stopping=false;show(false);finish()});
+ };
+}
+const FILE='/contents/notes.json';
+const ghSay=t=>$('ghmsg').textContent=t;
+async function api(path,opt={},raw){
+ const r=await fetch('https://api.github.com/repos/'+$('repo').value.trim()+path,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+$('tok').value.trim(),Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json'}});
+ if(r.status===404&&path===FILE&&!opt.method)return null;
+ if(!r.ok)throw Error(r.status===401?'Token is wrong or expired.':r.status===403?'Token lacks permission, or too many requests.':r.status===404?'Repository not found for this token.':r.status===409||r.status===422?'GitHub copy changed or repository is empty. Add a README, then retry.':'GitHub error '+r.status+'.');
+ return r.json();
+}
+const valid=a=>Array.isArray(a)&&a.every(n=>n&&typeof n.id==='string'&&typeof n.text==='string'&&typeof n.title==='string'&&Number.isFinite(n.at)&&(n.actions==null||Array.isArray(n.actions)));
+function merge(local,remote){const m=new Map(local.map(n=>[n.id,n]));for(const n of remote){const o=m.get(n.id);if(!o||n.at>o.at)m.set(n.id,n)}return[...m.values()]}
+function b64(t){let out='';for(const b of new TextEncoder().encode(t))out+=String.fromCharCode(b);return btoa(out)}
+async function remoteNotes(){const a=await api(FILE,{},true);if(a&&!valid(a))throw Error('notes.json is not a notes backup.');return a||[]}
+async function ghRun(job){
+ if(!/^[\w-]+\/(?!\.+$)[\w.-]+$/.test($('repo').value.trim())||!$('tok').value.trim()){ghSay('Enter username/repository and token.');return}
+ store.set('repo',$('repo').value.trim());store.set('token',$('tok').value.trim());
+ $('backup').disabled=$('restore').disabled=true;ghSay('Connecting…');
+ try{if(!(await api('')).private)throw Error('That repository is public. Use a private one.');await job()}
+ catch(e){ghSay(e instanceof TypeError?'No connection. Your notes are still on this phone.':e.message)}
+ $('backup').disabled=$('restore').disabled=false;
+}
+let sure=false;
+$('backup').onclick=()=>ghRun(async()=>{
+ if(!notes.length){ghSay('No notes to back up.');return}
+ const meta=await api(FILE),old=meta?await remoteNotes():[];
+ const extra=old.filter(o=>!notes.some(n=>n.id===o.id)).length;
+ if(extra&&!sure){sure=true;ghSay('GitHub has '+extra+' note(s) not on this phone. Tap Restore to keep them, or Backup again to remove them.');return}
+ await api(FILE,{method:'PUT',body:JSON.stringify({message:'Backup notes',content:b64(JSON.stringify(notes,null,1)),...(meta&&{sha:meta.sha})})});
+ sure=false;ghSay('Backed up '+notes.length+' note(s).');
+});
+$('restore').onclick=()=>ghRun(async()=>{
+ const next=merge(notes,await remoteNotes());
+ if(!store.set('notes',JSON.stringify(next)))throw Error('This browser couldn’t save.');
+ notes=next;sure=false;render();ghSay('Restored. '+notes.length+' note(s) on this phone.');
+});
+$('forget').onclick=()=>{try{localStorage.removeItem('token')}catch(e){}$('tok').value='';ghSay('Token removed from this browser.')};
+if(!window.claude){$('gh').hidden=false;$('repo').value=store.get('repo')||'';$('tok').value=store.get('token')||''}
+$('q').oninput=render;
+$('full').hidden=!(document.fullscreenEnabled&&document.documentElement.requestFullscreen);
+let wantFull=false;
+$('full').onclick=async()=>{wantFull=!document.fullscreenElement;try{await(wantFull?document.documentElement.requestFullscreen():document.exitFullscreen())}
+ catch(e){wantFull=false;$('full').hidden=true}};
+document.addEventListener('click',e=>{if(wantFull&&!document.fullscreenElement&&!$('full').contains(e.target))document.documentElement.requestFullscreen().catch(()=>{})},true);
+new ResizeObserver(()=>document.querySelector('main').style.paddingBottom=document.querySelector('footer').offsetHeight+16+'px').observe(document.querySelector('footer'));
+document.addEventListener('fullscreenchange',()=>$('full').textContent=document.fullscreenElement?'Exit full screen':'⛶ Full screen');
+async function init(){
+ const use=async n=>window.claude?claude.use(n):null;
+ const d=await use('db'),u=await use('user'),id=u&&await u.id();
+ if(d&&id){db=d;path='data/users/'+id;db.collection(path).onSnapshot(s=>{notes=s.docs.map(x=>x.data());render()},()=>say('Couldn’t load your notes. Reopen the app.'))}
+ else{try{notes=JSON.parse(store.get('notes'))||[]}catch(e){}render()}
+ say('Tap to record.');
+ heard=store.get('draft')||'';target=store.get('target')||'';
+ if(heard){if(target&&db&&!notes.length)await new Promise(r=>setTimeout(r,2000));await finish()}
+ const dict=await use('dictation');dict?dictate(dict):browserMic();
+}
+init().catch(()=>say('Couldn’t start. Reopen the app.'));
+</script>
+</body>
